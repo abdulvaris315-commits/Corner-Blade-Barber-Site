@@ -1,0 +1,6 @@
+{
+  "name": "Alder Barbershop",
+  "description": "Barbershop appointment booking and operations platform with server-enforced role access, private bookings, and verified pricing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
