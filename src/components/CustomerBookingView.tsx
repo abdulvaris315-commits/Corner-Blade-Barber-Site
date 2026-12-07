@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
-  ArrowDown,
   Check,
   Clock,
+  ExternalLink,
+  Mail,
   MessageCircle,
   Plus,
   Scissors,
   Search,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
@@ -28,7 +28,11 @@ import type {
   CustomerBooking,
   GenderGroup,
   HairType,
+  NotificationChannel,
   ServiceItem,
+  ShopHoliday,
+  ShopSettings,
+  StaffMember,
   StyleBadge,
 } from '../types';
 
@@ -41,6 +45,9 @@ export interface RebookPreset {
 
 interface CustomerBookingViewProps {
   services: ServiceItem[];
+  staff: StaffMember[];
+  settings: ShopSettings;
+  holidays: ShopHoliday[];
   comboDiscountInr: number;
   loadingServices: boolean;
   user: AuthUser | null;
@@ -124,6 +131,9 @@ function StyleBadgePill({ badge }: { badge: StyleBadge }) {
 
 export function CustomerBookingView({
   services,
+  staff,
+  settings,
+  holidays,
   comboDiscountInr,
   loadingServices,
   user,
@@ -134,6 +144,14 @@ export function CustomerBookingView({
   onBookingCreated,
 }: CustomerBookingViewProps) {
   const dates = useMemo(() => getUpcomingDates(7), []);
+  const holidayMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const h of holidays) {
+      map.set(h.holidayDate, h.label);
+    }
+    return map;
+  }, [holidays]);
+
   const [genderFilter, setGenderFilter] = useState<'all' | GenderGroup>('men');
   const [hairTypeFilter, setHairTypeFilter] = useState<HairType | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -141,6 +159,7 @@ export function CustomerBookingView({
 
   const [selectedServiceId, setSelectedServiceId] = useState<number | null>(null);
   const [pairedBeardId, setPairedBeardId] = useState<number | null>(null);
+  const [selectedStaffId, setSelectedStaffId] = useState<number | null>(null);
 
   const [slotMode, setSlotMode] = useState<'standard' | 'custom'>('standard');
   const [customDuration, setCustomDuration] = useState<number>(45);
@@ -151,6 +170,9 @@ export function CustomerBookingView({
   const [loadingSlots, setLoadingSlots] = useState(false);
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
+  const [notificationChannel, setNotificationChannel] = useState<NotificationChannel>('none');
+  const [notificationConsent, setNotificationConsent] = useState(false);
+  const [notificationPhone, setNotificationPhone] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmedBooking, setConfirmedBooking] = useState<CustomerBooking | null>(null);
@@ -323,6 +345,7 @@ export function CustomerBookingView({
     api
       .availability(selectedDate, selectedServiceId, {
         addonServiceId: pairedBeardId,
+        staffId: selectedStaffId,
         custom: slotMode === 'custom',
         customDurationMinutes: slotMode === 'custom' ? effectiveDuration : null,
       })
@@ -342,7 +365,7 @@ export function CustomerBookingView({
     return () => {
       cancelled = true;
     };
-  }, [selectedServiceId, pairedBeardId, selectedDate, slotMode, effectiveDuration]);
+  }, [selectedServiceId, pairedBeardId, selectedStaffId, selectedDate, slotMode, effectiveDuration]);
 
   const basePriceInr = selectedService ? getServicePrice(selectedService) : 0;
   const beardPriceInr = pairedBeard ? getServicePrice(pairedBeard) : 0;
@@ -357,6 +380,14 @@ export function CustomerBookingView({
       onRequireAuth();
       return;
     }
+    if (notificationChannel !== 'none' && !notificationConsent) {
+      setError(`Please check the consent box to enable ${notificationChannel} confirmations.`);
+      return;
+    }
+    if (notificationChannel === 'whatsapp' && notificationPhone.replace(/\D/g, '').length < 10) {
+      setError('Enter a valid 10-digit WhatsApp mobile number.');
+      return;
+    }
 
     setSubmitting(true);
     setError(null);
@@ -364,6 +395,7 @@ export function CustomerBookingView({
       const res = await api.createBooking(token, {
         serviceId: selectedService.id,
         addonServiceId: pairedBeard ? pairedBeard.id : null,
+        staffId: selectedStaffId,
         pricingTier: 'neighborhood',
         date: selectedDate,
         time: selectedTime,
@@ -371,6 +403,9 @@ export function CustomerBookingView({
         customDurationMinutes: slotMode === 'custom' ? effectiveDuration : null,
         customStyleNote: slotMode === 'custom' ? customStyleNote : '',
         notes,
+        notificationChannel,
+        notificationConsent: notificationChannel === 'none' ? false : notificationConsent,
+        notificationPhone: notificationChannel === 'whatsapp' ? notificationPhone : '',
       });
       setConfirmedBooking(res.booking);
       setNotes('');
@@ -379,6 +414,7 @@ export function CustomerBookingView({
       onBookingCreated(res.booking);
       const refreshed = await api.availability(selectedDate, selectedService.id, {
         addonServiceId: pairedBeardId,
+        staffId: selectedStaffId,
         custom: slotMode === 'custom',
         customDurationMinutes: slotMode === 'custom' ? effectiveDuration : null,
       });
@@ -425,11 +461,6 @@ export function CustomerBookingView({
 
         <div className="relative z-10 mx-auto w-full max-w-6xl px-4 pb-10 pt-56 sm:px-6 md:py-16">
           <div className="max-w-md space-y-5 lg:max-w-[500px]">
-            <div className="inline-flex items-center gap-2 text-xs font-medium tracking-widest uppercase text-[#C5A059]">
-              <span className="h-px w-6 bg-[#C5A059]" aria-hidden="true" />
-              Precision Grooming · INR Rates
-            </div>
-
             <h1 className="font-display text-4xl font-semibold leading-[1.06] tracking-tight text-[#F4F3EF] drop-shadow-[0_4px_24px_rgba(0,0,0,0.65)] sm:text-5xl lg:text-[56px]">
               Cut Sharp.
               <br />
@@ -437,16 +468,15 @@ export function CustomerBookingView({
             </h1>
 
             <p className="max-w-md text-sm leading-relaxed text-[#F4F3EF]/80 sm:text-base">
-              Pick any cut from our full catalog or request a custom haircut slot—every style notes its best hair texture, with automatic 45-day cut follow-ups.
+              Pick any cut from our catalog or request a custom haircut slot—every style notes its best hair texture.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <a
                 href="#booking-catalog"
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#C5A059] px-5 py-2.5 text-sm font-semibold text-[#111113] shadow-[0_10px_28px_-10px_rgba(197,160,89,0.7)] transition-colors hover:bg-[#D4B26C] active:scale-[0.98]"
+                className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-[#C5A059] px-5 py-2.5 text-sm font-semibold text-[#111113] shadow-[0_10px_28px_-10px_rgba(197,160,89,0.7)] transition-colors hover:bg-[#D4B26C] active:scale-[0.98]"
               >
                 Book Appointment
-                <ArrowDown className="h-4 w-4" />
               </a>
               <button
                 type="button"
@@ -456,27 +486,6 @@ export function CustomerBookingView({
                 <MessageCircle className="h-4 w-4 text-[#C5A059]" />
                 Hair Type Advisor
               </button>
-            </div>
-
-            <div className="glass-panel grid max-w-md grid-cols-3 divide-x divide-white/10 rounded-xl py-3">
-              <div className="px-3.5">
-                <p className="font-mono text-base font-semibold text-[#F4F3EF] tabular-nums sm:text-lg">
-                  {allHaircuts.length || 26}+
-                </p>
-                <p className="text-[11px] text-[#A4A096]">Haircut styles</p>
-              </div>
-              <div className="px-3.5">
-                <p className="font-mono text-base font-semibold text-[#C5A059] tabular-nums sm:text-lg">
-                  ₹60–₹350
-                </p>
-                <p className="text-[11px] text-[#A4A096]">Verified rates</p>
-              </div>
-              <div className="px-3.5">
-                <p className="font-mono text-base font-semibold text-[#F4F3EF] tabular-nums sm:text-lg">
-                  45-Day
-                </p>
-                <p className="text-[11px] text-[#A4A096]">Auto reminder</p>
-              </div>
             </div>
           </div>
         </div>
@@ -488,28 +497,52 @@ export function CustomerBookingView({
           <motion.div
             initial={{ opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
-            className="glass-panel flex flex-col gap-3 rounded-xl border-l-4 border-l-emerald-400 p-4 sm:flex-row sm:items-center sm:justify-between"
+            className="glass-panel flex flex-col gap-3 rounded-xl border border-emerald-400/35 p-4 sm:flex-row sm:items-center sm:justify-between"
           >
             <div className="flex items-start gap-3">
               <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-400/15 text-emerald-300">
                 <Check className="h-3.5 w-3.5" />
               </span>
-              <div>
+              <div className="space-y-1">
                 <p className="text-sm font-semibold text-[#F4F3EF]">
                   Booking #{confirmedBooking.id} confirmed — {confirmedBooking.serviceName}
                   {confirmedBooking.addonServiceName ? ` + ${confirmedBooking.addonServiceName}` : ''}
                   {confirmedBooking.isCustomSlot ? ' (Custom slot)' : ''}
                 </p>
-                <p className="mt-0.5 font-mono text-xs text-[#A4A096] tabular-nums">
+                <p className="font-mono text-xs text-[#A4A096] tabular-nums">
                   {formatDateLabel(confirmedBooking.date)} · {formatTime12h(confirmedBooking.time)} ·{' '}
-                  {confirmedBooking.durationMinutes} min · {formatInr(confirmedBooking.priceInr)}
+                  {confirmedBooking.staffName} · {confirmedBooking.durationMinutes} min ·{' '}
+                  {formatInr(confirmedBooking.priceInr)}
                   {confirmedBooking.discountInr > 0
                     ? ` (Saved ${formatInr(confirmedBooking.discountInr)})`
                     : ''}
                 </p>
-                <p className="mt-1 text-xs text-[#C5A059]">
-                  45-day follow-up reminder scheduled for {formatDateLabel(confirmedBooking.reminderDueDate)} to repeat this cut or pick a new style.
-                </p>
+
+                {confirmedBooking.confirmationReceipt?.consentRecorded && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                    {confirmedBooking.confirmationReceipt.whatsappUrl && (
+                      <a
+                        href={confirmedBooking.confirmationReceipt.whatsappUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-400/15 px-3 py-1 text-xs font-semibold text-emerald-200 hover:bg-emerald-400/25"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        Open WhatsApp Confirmation
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                    {confirmedBooking.confirmationReceipt.mailtoUrl && (
+                      <a
+                        href={confirmedBooking.confirmationReceipt.mailtoUrl}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#C5A059]/45 bg-[#C5A059]/15 px-3 py-1 text-xs font-semibold text-[#E6C57F] hover:bg-[#C5A059]/25"
+                      >
+                        <Mail className="h-3.5 w-3.5" />
+                        Open Email Receipt
+                      </a>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
             <button
@@ -821,16 +854,12 @@ export function CustomerBookingView({
             {beardServices.length > 0 && (
               <div className="space-y-3 pt-2">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="font-display text-xl font-semibold text-[#F4F3EF]">
-                      Pair a beard style
-                    </h3>
-                    <span className="inline-flex items-center gap-1 rounded-md border border-emerald-400/30 bg-emerald-400/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
-                      <Sparkles className="h-3 w-3" />
-                      Save {formatInr(comboDiscountInr)} combo
-                    </span>
-                  </div>
-                  <span className="text-xs text-[#A4A096]">One-tap add with any men's cut</span>
+                  <h3 className="font-display text-xl font-semibold text-[#F4F3EF]">
+                    Pair a beard style
+                  </h3>
+                  <span className="text-xs font-medium text-emerald-300">
+                    Save {formatInr(comboDiscountInr)} when paired with a haircut
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -930,14 +959,9 @@ export function CustomerBookingView({
               className="glass-panel rounded-xl p-5 sm:p-6 space-y-5"
             >
               <div>
-                <div className="flex items-baseline justify-between gap-2">
-                  <h2 className="font-display text-xl font-semibold text-[#F4F3EF]">
-                    Schedule & summary
-                  </h2>
-                  <span className="font-mono text-[11px] uppercase tracking-wider text-[#C5A059]">
-                    INR verified
-                  </span>
-                </div>
+                <h2 className="font-display text-xl font-semibold text-[#F4F3EF]">
+                  Schedule & summary
+                </h2>
 
                 {selectedService ? (
                   <div className="mt-3.5 space-y-2 border-b border-white/10 pb-3.5 text-sm">
@@ -974,7 +998,7 @@ export function CustomerBookingView({
 
                     <div className="flex items-baseline justify-between gap-3 border-t border-white/10 pt-2.5">
                       <span className="text-xs text-[#A4A096] tabular-nums">
-                        Total ({effectiveDuration} min) · 45-day reminder included
+                        Total ({effectiveDuration} min)
                       </span>
                       <span className="font-mono text-lg font-semibold text-[#C5A059] tabular-nums">
                         {formatInr(totalInr)}
@@ -1051,23 +1075,55 @@ export function CustomerBookingView({
                 )}
               </div>
 
+              {/* Barber / Staff Selector */}
+              {staff.length > 0 && (
+                <div>
+                  <label htmlFor="barber-select" className="block text-xs font-semibold text-[#F4F3EF]">
+                    Preferred barber
+                  </label>
+                  <select
+                    id="barber-select"
+                    value={selectedStaffId ?? ''}
+                    onChange={(e) => setSelectedStaffId(e.target.value ? Number(e.target.value) : null)}
+                    className="glass-input mt-1.5 min-h-[40px] w-full rounded-lg px-3 py-1.5 text-xs"
+                  >
+                    <option value="">Any available barber</option>
+                    {staff.map((barber) => (
+                      <option key={barber.id} value={barber.id}>
+                        {barber.name} — {barber.specialty}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div>
-                <label className="block text-xs font-semibold text-[#F4F3EF]">Date</label>
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-semibold text-[#F4F3EF]">Date</label>
+                  <span className="text-[11px] text-[#8E8A80]">
+                    {formatTime12h(settings.openTime)} – {formatTime12h(settings.closeTime)}
+                  </span>
+                </div>
                 <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-3">
                   {dates.map((d) => {
                     const active = d === selectedDate;
+                    const holidayLabel = holidayMap.get(d);
                     return (
                       <button
                         key={d}
                         type="button"
                         onClick={() => setSelectedDate(d)}
+                        title={holidayLabel ? `Closed: ${holidayLabel}` : undefined}
                         className={`min-h-[40px] rounded-lg px-2 py-2 text-xs font-medium transition-colors tabular-nums whitespace-nowrap cursor-pointer ${
                           active
                             ? 'bg-[#C5A059] text-[#111113] font-semibold'
-                            : 'border border-white/10 bg-white/[0.04] text-[#C8C4BA] hover:border-[#C5A059]/60 hover:text-white'
+                            : holidayLabel
+                              ? 'border border-rose-400/30 bg-rose-500/10 text-rose-200/80'
+                              : 'border border-white/10 bg-white/[0.04] text-[#C8C4BA] hover:border-[#C5A059]/60 hover:text-white'
                         }`}
                       >
                         {formatDateLabel(d)}
+                        {holidayLabel ? ' · Off' : ''}
                       </button>
                     );
                   })}
@@ -1075,12 +1131,9 @@ export function CustomerBookingView({
               </div>
 
               <div>
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-[#F4F3EF]">
-                    {slotMode === 'custom' ? 'Custom 15-min slots' : 'Available times'}
-                  </label>
-                  <span className="text-[11px] text-[#8E8A80]">Open/booked only</span>
-                </div>
+                <label className="block text-xs font-semibold text-[#F4F3EF]">
+                  {slotMode === 'custom' ? 'Custom 15-min slots' : 'Available times'}
+                </label>
 
                 {loadingSlots ? (
                   <div className="mt-2 grid grid-cols-3 gap-2">
@@ -1088,6 +1141,10 @@ export function CustomerBookingView({
                       <div key={n} className="h-10 animate-pulse rounded-lg bg-white/8" />
                     ))}
                   </div>
+                ) : availability?.closedReason ? (
+                  <p className="mt-2 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-200">
+                    {availability.closedReason}
+                  </p>
                 ) : availability && availability.slots.length > 0 ? (
                   <div className="mt-2 grid max-h-56 grid-cols-3 gap-2 overflow-y-auto pr-0.5">
                     {availability.slots.map((slot) => {
@@ -1116,6 +1173,61 @@ export function CustomerBookingView({
                 )}
               </div>
 
+              {/* Confirmation & Reminder Consent */}
+              <div className="space-y-2.5 rounded-lg border border-white/10 bg-black/30 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#F4F3EF]">
+                    Booking confirmation
+                  </span>
+                  <div className="glass-segment inline-flex items-center gap-0.5 rounded-md p-0.5">
+                    {(['none', 'email', 'whatsapp'] as const).map((ch) => (
+                      <button
+                        key={ch}
+                        type="button"
+                        onClick={() => {
+                          setNotificationChannel(ch);
+                          if (ch === 'none') setNotificationConsent(false);
+                        }}
+                        className={`rounded px-2.5 py-1 text-[11px] font-semibold capitalize transition-colors cursor-pointer ${
+                          notificationChannel === ch
+                            ? 'bg-[#C5A059] text-[#111113]'
+                            : 'text-[#A4A096] hover:text-[#F4F3EF]'
+                        }`}
+                      >
+                        {ch === 'none' ? 'Off' : ch === 'whatsapp' ? 'WhatsApp' : 'Email'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {notificationChannel === 'whatsapp' && (
+                  <input
+                    type="tel"
+                    maxLength={20}
+                    value={notificationPhone}
+                    onChange={(e) => setNotificationPhone(e.target.value)}
+                    placeholder="+91 98765 43210"
+                    aria-label="WhatsApp mobile number"
+                    className="glass-input min-h-[38px] w-full rounded-lg px-3 py-1.5 font-mono text-xs"
+                  />
+                )}
+
+                {notificationChannel !== 'none' && (
+                  <label className="flex items-start gap-2 text-[11px] leading-relaxed text-[#C8C4BA] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={notificationConsent}
+                      onChange={(e) => setNotificationConsent(e.target.checked)}
+                      className="mt-0.5 h-3.5 w-3.5 accent-[#C5A059]"
+                    />
+                    <span>
+                      I consent to receive booking confirmations and 45-day cut follow-ups via{' '}
+                      {notificationChannel === 'whatsapp' ? 'WhatsApp' : 'Email'}.
+                    </span>
+                  </label>
+                )}
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold text-[#F4F3EF]" htmlFor="booking-notes">
                   Notes for your barber (optional)
@@ -1137,19 +1249,24 @@ export function CustomerBookingView({
                 </p>
               )}
 
-              <button
-                type="submit"
-                disabled={!selectedService || !selectedTime || submitting}
-                className="min-h-[48px] w-full rounded-lg bg-[#C5A059] px-4 py-3 text-sm font-semibold text-[#111113] shadow-[0_10px_28px_-12px_rgba(197,160,89,0.75)] transition-colors hover:bg-[#D4B26C] active:scale-[0.99] disabled:opacity-45 cursor-pointer"
-              >
-                {submitting
-                  ? 'Confirming...'
-                  : !user
-                    ? `Sign in with Google · ${formatInr(totalInr)}`
-                    : selectedService && selectedTime
-                      ? `Confirm ${slotMode === 'custom' ? 'custom slot' : 'booking'} · ${formatInr(totalInr)}`
-                      : 'Select a time slot'}
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="submit"
+                  disabled={!selectedService || !selectedTime || submitting}
+                  className="min-h-[48px] w-full rounded-lg bg-[#C5A059] px-4 py-3 text-sm font-semibold text-[#111113] shadow-[0_10px_28px_-12px_rgba(197,160,89,0.75)] transition-colors hover:bg-[#D4B26C] active:scale-[0.99] disabled:opacity-45 cursor-pointer"
+                >
+                  {submitting
+                    ? 'Confirming...'
+                    : !user
+                      ? `Sign in with Google · ${formatInr(totalInr)}`
+                      : selectedService && selectedTime
+                        ? `Confirm ${slotMode === 'custom' ? 'custom slot' : 'booking'} · ${formatInr(totalInr)}`
+                        : 'Select a time slot'}
+                </button>
+                <p className="text-center text-[11px] text-[#8E8A80]">
+                  Free cancellation up to {settings.cancellationCutoffHours}h before start · Up to {settings.maxReschedules} reschedules
+                </p>
+              </div>
             </form>
           </aside>
         </div>

@@ -1,6 +1,8 @@
 import type {
+  AdminAnalytics,
   AdminBooking,
   AdminBookingsSummary,
+  AuditLogEntry,
   AuthUser,
   AvailabilityResponse,
   BookingStatus,
@@ -9,10 +11,15 @@ import type {
   HairChatResponse,
   HairChatTurn,
   HairType,
+  NotificationChannel,
+  OwnerSetupStatus,
   PricingTier,
   SecurityAuditCheck,
   ServiceItem,
   ServiceKind,
+  ShopHoliday,
+  ShopSettings,
+  StaffMember,
   StyleBadge,
 } from '../types';
 
@@ -50,24 +57,39 @@ async function request<T>(
 }
 
 export const api = {
-  me: (token: string) => request<{ user: AuthUser }>('/api/auth/me', { token }),
+  me: (token: string) =>
+    request<{ user: AuthUser; setupStatus: OwnerSetupStatus }>('/api/auth/me', { token }),
+
+  adminSetupStatus: () => request<OwnerSetupStatus>('/api/admin/setup-status'),
+
+  claimInitialOwner: (token: string) =>
+    request<{ user: AuthUser }>('/api/admin/claim-owner', { method: 'POST', token }),
 
   chatHairType: (payload: { message: string; gender: GenderGroup; history: HairChatTurn[] }) =>
     request<HairChatResponse>('/api/chat/hair-type', { method: 'POST', body: payload }),
 
-  services: () => request<{ services: ServiceItem[]; comboDiscountInr: number }>('/api/services'),
+  services: () =>
+    request<{
+      services: ServiceItem[];
+      staff: StaffMember[];
+      settings: ShopSettings;
+      holidays: ShopHoliday[];
+      comboDiscountInr: number;
+    }>('/api/services'),
 
   availability: (
     date: string,
     serviceId: number,
     options?: {
       addonServiceId?: number | null;
+      staffId?: number | null;
       custom?: boolean;
       customDurationMinutes?: number | null;
     }
   ) => {
     const qs = new URLSearchParams({ date, serviceId: String(serviceId) });
     if (options?.addonServiceId) qs.set('addonServiceId', String(options.addonServiceId));
+    if (options?.staffId) qs.set('staffId', String(options.staffId));
     if (options?.custom) qs.set('custom', 'true');
     if (options?.customDurationMinutes) {
       qs.set('customDurationMinutes', String(options.customDurationMinutes));
@@ -80,6 +102,7 @@ export const api = {
     payload: {
       serviceId: number;
       addonServiceId?: number | null;
+      staffId?: number | null;
       pricingTier: PricingTier;
       date: string;
       time: string;
@@ -87,11 +110,32 @@ export const api = {
       customDurationMinutes?: number | null;
       customStyleNote?: string;
       notes: string;
+      notificationChannel?: NotificationChannel;
+      notificationConsent?: boolean;
+      notificationPhone?: string;
     }
   ) => request<{ booking: CustomerBooking }>('/api/bookings', { method: 'POST', body: payload, token }),
 
   myBookings: (token: string) =>
-    request<{ bookings: CustomerBooking[] }>('/api/bookings/mine', { token }),
+    request<{
+      policy: { cancellationCutoffHours: number; maxReschedules: number };
+      bookings: CustomerBooking[];
+    }>('/api/bookings/mine', { token }),
+
+  rescheduleMyBooking: (
+    token: string,
+    id: number,
+    payload: { date: string; time: string; staffId?: number | null }
+  ) =>
+    request<{
+      id: number;
+      date: string;
+      time: string;
+      staffId: number;
+      staffName: string;
+      rescheduleCount: number;
+      reminderDueDate: string;
+    }>(`/api/bookings/${id}/reschedule`, { method: 'PATCH', body: payload, token }),
 
   cancelMyBooking: (token: string, id: number) =>
     request<{ id: number; status: BookingStatus }>(`/api/bookings/${id}/cancel`, { method: 'PATCH', token }),
@@ -112,6 +156,8 @@ export const api = {
         token,
       }
     ),
+
+  adminAnalytics: (token: string) => request<AdminAnalytics>('/api/admin/analytics', { token }),
 
   adminBookings: (token: string, params?: { status?: string; date?: string }) => {
     const qs = new URLSearchParams();
@@ -169,5 +215,60 @@ export const api = {
     }>
   ) => request<{ service: ServiceItem }>(`/api/admin/services/${id}`, { method: 'PATCH', body: payload, token }),
 
-  securityAudit: () => request<{ checks: SecurityAuditCheck[] }>('/api/security/audit'),
+  adminSettings: (token: string) =>
+    request<{ settings: ShopSettings; staff: StaffMember[]; holidays: ShopHoliday[] }>(
+      '/api/admin/settings',
+      { token }
+    ),
+
+  adminUpdateSettings: (token: string, payload: Partial<ShopSettings>) =>
+    request<{ settings: ShopSettings }>('/api/admin/settings', {
+      method: 'PATCH',
+      body: payload,
+      token,
+    }),
+
+  adminCreateStaff: (
+    token: string,
+    payload: {
+      name: string;
+      specialty: string;
+      workDays: number[];
+      openTime: string;
+      closeTime: string;
+      active: boolean;
+    }
+  ) => request<{ staff: StaffMember }>('/api/admin/staff', { method: 'POST', body: payload, token }),
+
+  adminUpdateStaff: (
+    token: string,
+    id: number,
+    payload: Partial<{
+      name: string;
+      specialty: string;
+      workDays: number[];
+      openTime: string;
+      closeTime: string;
+      active: boolean;
+    }>
+  ) => request<{ staff: StaffMember }>(`/api/admin/staff/${id}`, { method: 'PATCH', body: payload, token }),
+
+  adminAddHoliday: (token: string, payload: { holidayDate: string; label: string }) =>
+    request<{ holiday: ShopHoliday }>('/api/admin/holidays', {
+      method: 'POST',
+      body: payload,
+      token,
+    }),
+
+  adminDeleteHoliday: (token: string, id: number) =>
+    request<{ id: number; deleted: boolean }>(`/api/admin/holidays/${id}`, {
+      method: 'DELETE',
+      token,
+    }),
+
+  adminAuditLogs: (token: string) =>
+    request<{ logs: AuditLogEntry[] }>('/api/admin/audit-logs', { token }),
+
+  securityAudit: (token: string) =>
+    request<{ checkedAt: string; checks: SecurityAuditCheck[] }>('/api/security/audit', { token }),
 };

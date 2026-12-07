@@ -5,6 +5,8 @@ export type ServiceKind = 'haircut' | 'beard';
 export type HairType = 'straight' | 'wavy' | 'curly' | 'coily' | 'thin';
 export type StyleBadge = 'HOT' | 'TRENDING' | null;
 export type PricingTier = 'neighborhood' | 'salon';
+export type NotificationChannel = 'none' | 'email' | 'whatsapp';
+export type ReminderStatus = 'scheduled' | 'due' | 'sent' | 'not_applicable';
 
 export interface AuthUser {
   id: number;
@@ -13,6 +15,36 @@ export interface AuthUser {
   fullName: string;
   phone: string;
   role: UserRole;
+}
+
+export interface OwnerSetupStatus {
+  ownerConfiguredViaEnv: boolean;
+  hasActiveOwner: boolean;
+  canClaimInitialOwner: boolean;
+}
+
+export interface StaffMember {
+  id: number;
+  name: string;
+  specialty: string;
+  workDays: number[];
+  openTime: string;
+  closeTime: string;
+  active: boolean;
+}
+
+export interface ShopSettings {
+  shopName: string;
+  openTime: string;
+  closeTime: string;
+  cancellationCutoffHours: number;
+  maxReschedules: number;
+}
+
+export interface ShopHoliday {
+  id: number;
+  holidayDate: string;
+  label: string;
 }
 
 export interface ServiceItem {
@@ -39,11 +71,19 @@ export interface AvailabilityResponse {
   date: string;
   serviceId: number;
   addonServiceId: number | null;
+  staffId: number | null;
   durationMinutes: number;
+  closedReason?: string | null;
   slots: TimeSlot[];
 }
 
-export type ReminderStatus = 'scheduled' | 'due' | 'sent' | 'not_applicable';
+export interface ConfirmationReceipt {
+  channel: NotificationChannel;
+  consentRecorded: boolean;
+  summaryText: string;
+  whatsappUrl: string | null;
+  mailtoUrl: string | null;
+}
 
 export interface CustomerBooking {
   id: number;
@@ -51,6 +91,8 @@ export interface CustomerBooking {
   serviceName: string;
   addonServiceId: number | null;
   addonServiceName: string | null;
+  staffId: number | null;
+  staffName: string;
   category: string;
   pricingTier: PricingTier;
   date: string;
@@ -64,6 +106,10 @@ export interface CustomerBooking {
   priceInr: number;
   status: BookingStatus;
   notes: string;
+  rescheduleCount: number;
+  notificationChannel: NotificationChannel;
+  notificationConsent: boolean;
+  confirmationReceipt?: ConfirmationReceipt;
   rating: number | null;
   ratingNote: string;
   reminderDueDate: string;
@@ -87,6 +133,30 @@ export interface AdminBookingsSummary {
   confirmedCount: number;
   completedCount: number;
   projectedRevenueInr: number;
+}
+
+export interface AdminAnalytics {
+  totalBookings: number;
+  totalRevenueInr: number;
+  completedRevenueInr: number;
+  averageRating: number | null;
+  ratedCount: number;
+  uniqueCustomers: number;
+  repeatCustomerRate: number;
+  cancellationRate: number;
+  topServices: Array<{ name: string; count: number; revenueInr: number }>;
+  staffBreakdown: Array<{ name: string; count: number; revenueInr: number }>;
+  upcoming7Days: Array<{ date: string; count: number; revenueInr: number }>;
+}
+
+export interface AuditLogEntry {
+  id: number;
+  actorEmail: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  details: Record<string, unknown>;
+  createdAt: string;
 }
 
 export interface SecurityAuditCheck {

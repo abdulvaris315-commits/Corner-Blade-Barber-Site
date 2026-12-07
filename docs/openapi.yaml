@@ -1,0 +1,252 @@
+openapi: 3.1.0
+info:
+  title: Alder Barbershop Booking SaaS API
+  version: 2.0.0
+  description: >
+    Production booking API backed by Cloud SQL (PostgreSQL) with Firebase Google authentication,
+    PostgreSQL overlap exclusion constraints, sliding-window rate limiting, and owner audit logging.
+servers:
+  - url: http://localhost:3000
+    description: Local / Preview Runtime
+components:
+  securitySchemes:
+    FirebaseBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Firebase ID token issued after Google sign-in.
+paths:
+  /api/health:
+    get:
+      summary: Service health probe
+      responses:
+        '200':
+          description: Service is reachable
+  /api/services:
+    get:
+      summary: List active services, barbers, opening hours, and shop holidays
+      responses:
+        '200':
+          description: Catalog and operating schedule
+  /api/availability:
+    get:
+      summary: Compute open booking slots for a real calendar date and barber
+      parameters:
+        - name: date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: serviceId
+          in: query
+          required: true
+          schema:
+            type: integer
+        - name: addonServiceId
+          in: query
+          schema:
+            type: integer
+        - name: staffId
+          in: query
+          schema:
+            type: integer
+        - name: custom
+          in: query
+          schema:
+            type: boolean
+        - name: customDurationMinutes
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Slot availability list or holiday closure notice
+        '400':
+          description: Invalid calendar date or parameter
+  /api/chat/hair-type:
+    post:
+      summary: AI Hair-Type Advisor (rate-limited burst + daily quota)
+      responses:
+        '200':
+          description: Hair type assessment and suggested cuts
+        '429':
+          description: Burst or daily rate limit exceeded
+  /api/auth/me:
+    get:
+      summary: Return verified user profile, server-derived role, and owner setup state
+      security:
+        - FirebaseBearer: []
+      responses:
+        '200':
+          description: Authenticated user session
+        '401':
+          description: Missing or invalid Firebase token
+  /api/bookings:
+    post:
+      summary: Create an overlap-protected booking with authoritative INR pricing
+      security:
+        - FirebaseBearer: []
+      responses:
+        '201':
+          description: Booking confirmed with optional consent-gated WhatsApp/Email receipt
+        '400':
+          description: Invalid date, clock time, holiday closure, or missing consent
+        '409':
+          description: Overlapping booking conflict prevented by lock/DB exclusion constraint
+  /api/bookings/mine:
+    get:
+      summary: List authenticated customer's own booking history and shop policies
+      security:
+        - FirebaseBearer: []
+      responses:
+        '200':
+          description: Scoped customer bookings
+  /api/bookings/{id}/reschedule:
+    patch:
+      summary: Reschedule a confirmed customer booking within reschedule limits
+      security:
+        - FirebaseBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Booking rescheduled cleanly
+        '409':
+          description: Target slot already reserved
+  /api/bookings/{id}/cancel:
+    patch:
+      summary: Cancel a customer booking subject to configurable cutoff hours
+      security:
+        - FirebaseBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Booking cancelled
+        '400':
+          description: Inside cancellation cutoff window
+  /api/bookings/{id}/rating:
+    patch:
+      summary: Submit or update a 1-5 star rating for a customer's own booking
+      security:
+        - FirebaseBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Rating saved
+  /api/admin/setup-status:
+    get:
+      summary: Check whether an owner account is configured or claimable (returns booleans only, no emails)
+      responses:
+        '200':
+          description: Setup flags
+  /api/admin/claim-owner:
+    post:
+      summary: One-time atomic initial owner activation when OWNER_EMAIL is unset and 0 owners exist
+      security:
+        - FirebaseBearer: []
+      responses:
+        '200':
+          description: Initial owner activated
+        '409':
+          description: Owner already configured
+  /api/admin/analytics:
+    get:
+      summary: Owner analytics (revenue, avg rating, repeat rate, staff utilization, 7-day load)
+      security:
+        - FirebaseBearer: []
+      responses:
+        '200':
+          description: Analytics payload
+        '403':
+          description: Owner role required
+  /api/admin/bookings:
+    get:
+      summary: List all shop bookings with filters (Owner only)
+      security:
+        - FirebaseBearer: []
+      responses:
+        '200':
+          description: All bookings and revenue summary
+        '403':
+          description: Owner role required
+  /api/admin/services:
+    get:
+      summary: List all services including inactive items (Owner only)
+      security:
+        - FirebaseBearer: []
+      responses:
+        '200':
+          description: Service list
+    post:
+      summary: Create a new catalog service (Owner only, audit logged)
+      security:
+        - FirebaseBearer: []
+      responses:
+        '201':
+          description: Created service
+  /api/admin/settings:
+    get:
+      summary: Retrieve shop hours, staff roster, and holidays (Owner only)
+      security:
+        - FirebaseBearer: []
+      responses:
+        '200':
+          description: Shop settings, staff, and holidays
+    patch:
+      summary: Update opening hours, cancellation cutoff, and reschedule cap (Owner only, audit logged)
+      security:
+        - FirebaseBearer: []
+      responses:
+        '200':
+          description: Updated settings
+  /api/admin/staff:
+    post:
+      summary: Add a barber to the shop roster (Owner only, audit logged)
+      security:
+        - FirebaseBearer: []
+      responses:
+        '201':
+          description: Created staff record
+  /api/admin/holidays:
+    post:
+      summary: Add a closed shop holiday date (Owner only, audit logged)
+      security:
+        - FirebaseBearer: []
+      responses:
+        '201':
+          description: Created holiday
+  /api/admin/audit-logs:
+    get:
+      summary: Read latest append-only administrative audit logs (Owner only)
+      security:
+        - FirebaseBearer: []
+      responses:
+        '200':
+          description: Audit log entries
+  /api/security/audit:
+    get:
+      summary: Run live runtime security posture diagnostics (Owner only, no email exposure)
+      security:
+        - FirebaseBearer: []
+      responses:
+        '200':
+          description: Live security checks
+        '401':
+          description: Authentication required
+        '403':
+          description: Owner role required

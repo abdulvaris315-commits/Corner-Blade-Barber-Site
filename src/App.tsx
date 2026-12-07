@@ -8,23 +8,48 @@ import { OwnerConsoleView } from './components/OwnerConsoleView';
 import { TopBar } from './components/TopBar';
 import { api } from './lib/api';
 import { auth } from './lib/firebase';
-import type { ActiveView, AuthUser, CustomerBooking, ServiceItem } from './types';
+import { formatTime12h } from './lib/format';
+import type {
+  ActiveView,
+  AuthUser,
+  CustomerBooking,
+  OwnerSetupStatus,
+  ServiceItem,
+  ShopHoliday,
+  ShopSettings,
+  StaffMember,
+} from './types';
+
+const DEFAULT_SETTINGS: ShopSettings = {
+  shopName: 'Alder Barbershop',
+  openTime: '09:00',
+  closeTime: '20:00',
+  cancellationCutoffHours: 2,
+  maxReschedules: 2,
+};
 
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>('book');
   const [user, setUser] = useState<AuthUser | null>(null);
   const [token, setToken] = useState<string | null>(null);
+  const [setupStatus, setSetupStatus] = useState<OwnerSetupStatus | null>(null);
   const [authSheetOpen, setAuthSheetOpen] = useState(false);
   const [services, setServices] = useState<ServiceItem[]>([]);
+  const [staff, setStaff] = useState<StaffMember[]>([]);
+  const [settings, setSettings] = useState<ShopSettings>(DEFAULT_SETTINGS);
+  const [holidays, setHolidays] = useState<ShopHoliday[]>([]);
   const [comboDiscountInr, setComboDiscountInr] = useState(30);
   const [loadingServices, setLoadingServices] = useState(true);
   const [rebookPreset, setRebookPreset] = useState<RebookPreset | null>(null);
 
-  const loadServices = useCallback(async () => {
+  const loadCatalog = useCallback(async () => {
     setLoadingServices(true);
     try {
       const res = await api.services();
       setServices(res.services);
+      setStaff(res.staff);
+      setSettings(res.settings);
+      setHolidays(res.holidays);
       setComboDiscountInr(res.comboDiscountInr);
     } catch {
       setServices([]);
@@ -34,14 +59,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    loadServices();
-  }, [loadServices]);
+    loadCatalog();
+  }, [loadCatalog]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (!firebaseUser) {
         setToken(null);
         setUser(null);
+        api
+          .adminSetupStatus()
+          .then(setSetupStatus)
+          .catch(() => setSetupStatus(null));
         return;
       }
       try {
@@ -49,6 +78,7 @@ export default function App() {
         setToken(idToken);
         const res = await api.me(idToken);
         setUser(res.user);
+        setSetupStatus(res.setupStatus);
       } catch {
         setToken(null);
         setUser(null);
@@ -61,6 +91,15 @@ export default function App() {
     await firebaseSignOut(auth).catch(() => undefined);
     setToken(null);
     setUser(null);
+  }
+
+  function handleOwnerClaimed(updatedUser: AuthUser) {
+    setUser(updatedUser);
+    setSetupStatus((prev) => ({
+      ownerConfiguredViaEnv: prev?.ownerConfiguredViaEnv ?? false,
+      hasActiveOwner: true,
+      canClaimInitialOwner: false,
+    }));
   }
 
   function handleRepeatPreviousCut(booking: CustomerBooking) {
@@ -108,6 +147,9 @@ export default function App() {
             {activeView === 'book' && (
               <CustomerBookingView
                 services={services}
+                staff={staff}
+                settings={settings}
+                holidays={holidays}
                 comboDiscountInr={comboDiscountInr}
                 loadingServices={loadingServices}
                 user={user}
@@ -123,6 +165,8 @@ export default function App() {
               <MyBookingsView
                 user={user}
                 token={token}
+                staff={staff}
+                settings={settings}
                 onRequireAuth={() => setAuthSheetOpen(true)}
                 onGoToBook={() => setActiveView('book')}
                 onRepeatPreviousCut={handleRepeatPreviousCut}
@@ -134,8 +178,10 @@ export default function App() {
               <OwnerConsoleView
                 user={user}
                 token={token}
+                setupStatus={setupStatus}
+                onOwnerClaimed={handleOwnerClaimed}
                 onSignOut={handleSignOut}
-                onServicesChanged={loadServices}
+                onServicesChanged={loadCatalog}
               />
             )}
           </motion.div>
@@ -145,9 +191,11 @@ export default function App() {
       <footer className="border-t border-white/10 bg-black/55 pb-20 text-[#A4A096] backdrop-blur-md md:pb-0">
         <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-6 text-xs sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <span className="font-display text-sm font-semibold text-[#F4F3EF]">
-            Alder Barbershop
+            {settings.shopName}
           </span>
-          <span>Open daily 9:00 AM – 8:00 PM · Server-verified INR rates · 45-day reminders</span>
+          <span>
+            Open {formatTime12h(settings.openTime)} – {formatTime12h(settings.closeTime)}
+          </span>
         </div>
       </footer>
 

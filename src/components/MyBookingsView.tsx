@@ -1,12 +1,27 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Bell, RefreshCw, Scissors, Star } from 'lucide-react';
+import { Bell, CalendarClock, ExternalLink, Mail, MessageCircle, RefreshCw, Scissors, Star } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
-import { formatDateLabel, formatInr, formatTime12h, statusColorClass, statusLabel } from '../lib/format';
-import type { AuthUser, CustomerBooking } from '../types';
+import {
+  formatDateLabel,
+  formatInr,
+  formatTime12h,
+  getUpcomingDates,
+  statusColorClass,
+  statusLabel,
+} from '../lib/format';
+import type {
+  AuthUser,
+  AvailabilityResponse,
+  CustomerBooking,
+  ShopSettings,
+  StaffMember,
+} from '../types';
 
 interface MyBookingsViewProps {
   user: AuthUser | null;
   token: string | null;
+  staff: StaffMember[];
+  settings: ShopSettings;
   onRequireAuth: () => void;
   onGoToBook: () => void;
   onRepeatPreviousCut: (booking: CustomerBooking) => void;
@@ -16,15 +31,31 @@ interface MyBookingsViewProps {
 export function MyBookingsView({
   user,
   token,
+  staff,
+  settings,
   onRequireAuth,
   onGoToBook,
   onRepeatPreviousCut,
   onTryNewCut,
 }: MyBookingsViewProps) {
+  const upcomingDates = useMemo(() => getUpcomingDates(10), []);
   const [bookings, setBookings] = useState<CustomerBooking[]>([]);
+  const [policy, setPolicy] = useState({
+    cancellationCutoffHours: settings.cancellationCutoffHours,
+    maxReschedules: settings.maxReschedules,
+  });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<number | null>(null);
+
+  // Reschedule drawer state
+  const [rescheduleBookingId, setRescheduleBookingId] = useState<number | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState<string>(upcomingDates[0]);
+  const [rescheduleStaffId, setRescheduleStaffId] = useState<number | null>(null);
+  const [rescheduleAvailability, setRescheduleAvailability] = useState<AvailabilityResponse | null>(null);
+  const [loadingRescheduleSlots, setLoadingRescheduleSlots] = useState(false);
+  const [rescheduleTime, setRescheduleTime] = useState<string | null>(null);
+  const [submittingReschedule, setSubmittingReschedule] = useState(false);
 
   // Per-booking rating drafts
   const [ratingDrafts, setRatingDrafts] = useState<Record<number, { stars: number; note: string }>>({});
@@ -39,6 +70,9 @@ export function MyBookingsView({
     try {
       const res = await api.myBookings(token);
       setBookings(res.bookings);
+      if (res.policy) {
+        setPolicy(res.policy);
+      }
       const drafts: Record<number, { stars: number; note: string }> = {};
       for (const b of res.bookings) {
         drafts[b.id] = {
@@ -58,11 +92,78 @@ export function MyBookingsView({
     loadBookings();
   }, [loadBookings]);
 
+  const activeRescheduleBooking = useMemo(
+    () => bookings.find((b) => b.id === rescheduleBookingId) ?? null,
+    [bookings, rescheduleBookingId]
+  );
+
+  useEffect(() => {
+    if (!activeRescheduleBooking || !rescheduleDate) {
+      setRescheduleAvailability(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingRescheduleSlots(true);
+    setRescheduleTime(null);
+    api
+      .availability(rescheduleDate, activeRescheduleBooking.serviceId, {
+        addonServiceId: activeRescheduleBooking.addonServiceId,
+        staffId: rescheduleStaffId,
+        custom: activeRescheduleBooking.isCustomSlot,
+        customDurationMinutes: activeRescheduleBooking.isCustomSlot
+          ? activeRescheduleBooking.durationMinutes
+          : null,
+      })
+      .then((res) => {
+        if (!cancelled) setRescheduleAvailability(res);
+      })
+      .catch(() => {
+        if (!cancelled) setRescheduleAvailability(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingRescheduleSlots(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRescheduleBooking, rescheduleDate, rescheduleStaffId]);
+
   const activeReminderBooking = useMemo(() => {
     const eligible = bookings.filter((b) => b.reminderStatus !== 'not_applicable');
     const dueOrSent = eligible.find((b) => b.reminderStatus === 'sent' || b.reminderStatus === 'due');
     return dueOrSent ?? eligible[0] ?? null;
   }, [bookings]);
+
+  function openReschedule(booking: CustomerBooking) {
+    if (rescheduleBookingId === booking.id) {
+      setRescheduleBookingId(null);
+      return;
+    }
+    setRescheduleBookingId(booking.id);
+    setRescheduleDate(upcomingDates.includes(booking.date) ? booking.date : upcomingDates[0]);
+    setRescheduleStaffId(booking.staffId);
+    setRescheduleTime(null);
+    setError(null);
+  }
+
+  async function handleConfirmReschedule(booking: CustomerBooking) {
+    if (!token || !rescheduleTime) return;
+    setSubmittingReschedule(true);
+    setError(null);
+    try {
+      await api.rescheduleMyBooking(token, booking.id, {
+        date: rescheduleDate,
+        time: rescheduleTime,
+        staffId: rescheduleStaffId,
+      });
+      setRescheduleBookingId(null);
+      await loadBookings();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not reschedule booking.');
+    } finally {
+      setSubmittingReschedule(false);
+    }
+  }
 
   async function handleCancel(id: number) {
     if (!token) return;
@@ -75,6 +176,9 @@ export function MyBookingsView({
           b.id === id ? { ...b, status: 'cancelled', reminderStatus: 'not_applicable' } : b
         )
       );
+      if (rescheduleBookingId === id) {
+        setRescheduleBookingId(null);
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not cancel booking.');
     } finally {
@@ -148,7 +252,7 @@ export function MyBookingsView({
             Your bookings are private
           </h1>
           <p className="mt-2 text-sm text-[#A4A096]">
-            Sign in with Google to view appointments, rate your haircuts, and receive 45-day automatic follow-up reminders.
+            Sign in with Google to view appointments, reschedule slots, rate your haircuts, and receive 45-day follow-up reminders.
           </p>
           <button
             type="button"
@@ -168,10 +272,7 @@ export function MyBookingsView({
     <section className="mx-auto max-w-6xl space-y-6 px-4 py-7 sm:px-6 sm:py-10">
       <div className="flex flex-col gap-3 border-b border-white/10 pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="font-mono text-[11px] uppercase tracking-widest text-[#C5A059]">
-            Private History
-          </p>
-          <h1 className="mt-1 font-display text-3xl font-semibold tracking-tight text-[#F4F3EF]">
+          <h1 className="font-display text-3xl font-semibold tracking-tight text-[#F4F3EF]">
             My bookings
           </h1>
           <p className="mt-1 text-sm text-[#A4A096]">
@@ -277,12 +378,12 @@ export function MyBookingsView({
               note: booking.ratingNote ?? '',
             };
             const canRate = booking.status !== 'cancelled';
+            const canReschedule =
+              booking.status === 'confirmed' && booking.rescheduleCount < policy.maxReschedules;
+            const isRescheduling = rescheduleBookingId === booking.id;
 
             return (
-              <article
-                key={booking.id}
-                className="glass-panel rounded-2xl p-5 space-y-4"
-              >
+              <article key={booking.id} className="glass-panel rounded-2xl p-5 space-y-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -295,15 +396,18 @@ export function MyBookingsView({
                       >
                         {statusLabel(booking.status)}
                       </span>
+                      {booking.rescheduleCount > 0 && (
+                        <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-[#A4A096]">
+                          Rescheduled {booking.rescheduleCount}/{policy.maxReschedules}
+                        </span>
+                      )}
                     </div>
 
                     <p className="font-mono text-xs text-[#A4A096] tabular-nums">
                       #{booking.id} · {formatDateLabel(booking.date)} · {formatTime12h(booking.time)} ·{' '}
-                      {booking.durationMinutes} min
+                      {booking.staffName} · {booking.durationMinutes} min
                       {booking.isCustomSlot ? ' · Custom slot' : ''}
-                      {booking.discountInr > 0
-                        ? ` · Saved ${formatInr(booking.discountInr)}`
-                        : ''}
+                      {booking.discountInr > 0 ? ` · Saved ${formatInr(booking.discountInr)}` : ''}
                     </p>
 
                     {(booking.customStyleNote || booking.notes) && (
@@ -319,24 +423,163 @@ export function MyBookingsView({
                           : `45-day auto reminder scheduled for ${formatDateLabel(booking.reminderDueDate)} (in ${booking.daysUntilReminder} days).`}
                       </p>
                     )}
+
+                    {booking.confirmationReceipt?.consentRecorded && booking.status === 'confirmed' && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                        {booking.confirmationReceipt.whatsappUrl && (
+                          <a
+                            href={booking.confirmationReceipt.whatsappUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-400/12 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-400/20"
+                          >
+                            <MessageCircle className="h-3 w-3" />
+                            WhatsApp Confirmation
+                            <ExternalLink className="h-2.5 w-2.5" />
+                          </a>
+                        )}
+                        {booking.confirmationReceipt.mailtoUrl && (
+                          <a
+                            href={booking.confirmationReceipt.mailtoUrl}
+                            className="inline-flex items-center gap-1 rounded-md border border-[#C5A059]/35 bg-[#C5A059]/12 px-2.5 py-1 text-[11px] font-semibold text-[#E6C57F] hover:bg-[#C5A059]/20"
+                          >
+                            <Mail className="h-3 w-3" />
+                            Email Receipt
+                          </a>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  <div className="flex items-center justify-between gap-4 sm:flex-col sm:items-end">
+                  <div className="flex flex-wrap items-center justify-between gap-3 sm:flex-col sm:items-end">
                     <span className="font-mono text-base font-semibold text-[#C5A059] tabular-nums">
                       {formatInr(booking.priceInr)}
                     </span>
-                    {booking.status === 'confirmed' && (
-                      <button
-                        type="button"
-                        disabled={cancellingId === booking.id}
-                        onClick={() => handleCancel(booking.id)}
-                        className="text-xs font-semibold text-rose-400 hover:underline disabled:opacity-50 cursor-pointer"
-                      >
-                        {cancellingId === booking.id ? 'Cancelling...' : 'Cancel booking'}
-                      </button>
-                    )}
+                    <div className="flex flex-wrap items-center gap-3">
+                      {canReschedule && (
+                        <button
+                          type="button"
+                          onClick={() => openReschedule(booking)}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#C5A059] hover:underline cursor-pointer"
+                        >
+                          <CalendarClock className="h-3.5 w-3.5" />
+                          {isRescheduling ? 'Close' : 'Reschedule'}
+                        </button>
+                      )}
+                      {booking.status === 'completed' && (
+                        <button
+                          type="button"
+                          onClick={() => onRepeatPreviousCut(booking)}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#C5A059] hover:underline cursor-pointer"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          Book again
+                        </button>
+                      )}
+                      {booking.status === 'confirmed' && (
+                        <button
+                          type="button"
+                          disabled={cancellingId === booking.id}
+                          onClick={() => handleCancel(booking.id)}
+                          className="text-xs font-semibold text-rose-400 hover:underline disabled:opacity-50 cursor-pointer"
+                        >
+                          {cancellingId === booking.id ? 'Cancelling...' : 'Cancel'}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
+
+                {/* Inline Reschedule Panel */}
+                {isRescheduling && (
+                  <div className="rounded-xl border border-[#C5A059]/35 bg-black/40 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-[#F4F3EF]">
+                        Reschedule appointment #{booking.id} ({policy.maxReschedules - booking.rescheduleCount} left)
+                      </p>
+                      {staff.length > 0 && (
+                        <select
+                          aria-label="Choose barber for reschedule"
+                          value={rescheduleStaffId ?? ''}
+                          onChange={(e) =>
+                            setRescheduleStaffId(e.target.value ? Number(e.target.value) : null)
+                          }
+                          className="glass-input rounded-lg px-2.5 py-1 text-xs"
+                        >
+                          <option value="">Any available barber</option>
+                          {staff.map((barber) => (
+                            <option key={barber.id} value={barber.id}>
+                              {barber.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {upcomingDates.map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => setRescheduleDate(d)}
+                          className={`min-h-[34px] rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
+                            rescheduleDate === d
+                              ? 'bg-[#C5A059] text-[#111113] font-semibold'
+                              : 'border border-white/10 bg-white/[0.04] text-[#C8C4BA] hover:border-[#C5A059]/60'
+                          }`}
+                        >
+                          {formatDateLabel(d)}
+                        </button>
+                      ))}
+                    </div>
+
+                    {loadingRescheduleSlots ? (
+                      <p className="text-xs text-[#A4A096]">Checking open slots...</p>
+                    ) : rescheduleAvailability?.closedReason ? (
+                      <p className="text-xs text-rose-300">{rescheduleAvailability.closedReason}</p>
+                    ) : rescheduleAvailability && rescheduleAvailability.slots.length > 0 ? (
+                      <div className="grid max-h-40 grid-cols-3 gap-1.5 overflow-y-auto sm:grid-cols-6">
+                        {rescheduleAvailability.slots.map((slot) => (
+                          <button
+                            key={slot.time}
+                            type="button"
+                            disabled={!slot.available}
+                            onClick={() => setRescheduleTime(slot.time)}
+                            className={`min-h-[34px] rounded-lg px-2 py-1 font-mono text-[11px] tabular-nums ${
+                              !slot.available
+                                ? 'bg-white/[0.03] text-white/25 line-through cursor-not-allowed'
+                                : rescheduleTime === slot.time
+                                  ? 'bg-[#C5A059] text-[#111113] font-semibold cursor-pointer'
+                                  : 'border border-white/10 bg-white/[0.04] text-[#F4F3EF] hover:border-[#C5A059]/60 cursor-pointer'
+                            }`}
+                          >
+                            {formatTime12h(slot.time)}
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-[#8E8A80]">No open times for this date.</p>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setRescheduleBookingId(null)}
+                        className="rounded-lg border border-white/12 px-3 py-1.5 text-xs font-medium text-[#A4A096] hover:text-white cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!rescheduleTime || submittingReschedule}
+                        onClick={() => handleConfirmReschedule(booking)}
+                        className="rounded-lg bg-[#C5A059] px-4 py-1.5 text-xs font-semibold text-[#111113] hover:bg-[#D4B26C] disabled:opacity-45 cursor-pointer"
+                      >
+                        {submittingReschedule ? 'Saving...' : 'Confirm new time'}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Rate your cut section */}
                 {canRate && (
@@ -346,7 +589,11 @@ export function MyBookingsView({
                         <span className="text-xs font-semibold text-[#F4F3EF]">
                           Rate this cut:
                         </span>
-                        <div className="flex items-center gap-1" role="group" aria-label={`Star rating for booking ${booking.id}`}>
+                        <div
+                          className="flex items-center gap-1"
+                          role="group"
+                          aria-label={`Star rating for booking ${booking.id}`}
+                        >
                           {[1, 2, 3, 4, 5].map((starValue) => {
                             const filled = starValue <= draft.stars;
                             return (

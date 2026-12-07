@@ -1,10 +1,37 @@
 import { count, eq } from 'drizzle-orm';
 import { db } from './index.ts';
-import { services } from './schema.ts';
+import { services, shopSettings, staff } from './schema.ts';
 
 export const COMBO_DISCOUNT_INR = 30;
 
 let seedPromise: Promise<void> | null = null;
+
+const INITIAL_STAFF = [
+  {
+    name: 'Staff 1',
+    specialty: 'Fades & Tapers',
+    workDays: [0, 1, 2, 3, 4, 5, 6],
+    openTime: '09:00',
+    closeTime: '20:00',
+    active: true,
+  },
+  {
+    name: 'Staff 2',
+    specialty: 'Scissor Cuts & Beard',
+    workDays: [1, 2, 3, 4, 5, 6],
+    openTime: '10:00',
+    closeTime: '20:00',
+    active: true,
+  },
+  {
+    name: 'Staff 3',
+    specialty: 'Curly & Layered Cuts',
+    workDays: [0, 2, 3, 4, 5, 6],
+    openTime: '09:30',
+    closeTime: '19:30',
+    active: true,
+  },
+];
 
 const INITIAL_SERVICES = [
   // Men - Straight top picks
@@ -395,16 +422,27 @@ const INITIAL_SERVICES = [
 ];
 
 async function runSeed(): Promise<void> {
-  const existingCount = await db.select({ value: count() }).from(services);
-  if ((existingCount[0]?.value ?? 0) > 0) {
-    return;
-  }
-
   await db.transaction(async (tx) => {
-    const insideCount = await tx.select({ value: count() }).from(services);
-    if ((insideCount[0]?.value ?? 0) > 0) return;
+    const svcCount = await tx.select({ value: count() }).from(services);
+    if ((svcCount[0]?.value ?? 0) === 0) {
+      await tx.insert(services).values(INITIAL_SERVICES);
+    }
 
-    await tx.insert(services).values(INITIAL_SERVICES);
+    const staffCount = await tx.select({ value: count() }).from(staff);
+    if ((staffCount[0]?.value ?? 0) === 0) {
+      await tx.insert(staff).values(INITIAL_STAFF);
+    }
+
+    const settingsCount = await tx.select({ value: count() }).from(shopSettings);
+    if ((settingsCount[0]?.value ?? 0) === 0) {
+      await tx.insert(shopSettings).values({
+        shopName: 'Alder Barbershop',
+        openTime: '09:00',
+        closeTime: '20:00',
+        cancellationCutoffHours: 2,
+        maxReschedules: 2,
+      });
+    }
   });
 }
 

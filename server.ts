@@ -4,15 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { apiRouter } from './server/routes.ts';
 
-async function startServer(): Promise<void> {
+export function createApp() {
   const app = express();
-  const port = Number(process.env.PORT) || 3000;
-  const isProd = process.env.NODE_ENV === 'production';
-
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     next();
   });
 
@@ -22,6 +21,14 @@ async function startServer(): Promise<void> {
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API route not found.' });
   });
+
+  return app;
+}
+
+async function startServer(): Promise<void> {
+  const app = createApp();
+  const port = Number(process.env.PORT) || 3000;
+  const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -48,7 +55,9 @@ async function startServer(): Promise<void> {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Server failed to start:', err);
-  process.exit(1);
-});
+if (process.env.ALDER_SKIP_LISTEN !== 'true') {
+  startServer().catch((err) => {
+    console.error('Server failed to start:', err);
+    process.exit(1);
+  });
+}

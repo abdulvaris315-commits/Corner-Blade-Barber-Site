@@ -41,9 +41,8 @@ export function TopBar({
           <button
             type="button"
             onClick={() => onSelectView('book')}
-            className="flex items-center gap-2 font-display text-lg font-semibold tracking-tight text-[#F4F3EF] whitespace-nowrap shrink-0 cursor-pointer select-none sm:text-xl"
+            className="font-display text-lg font-semibold tracking-tight text-[#F4F3EF] whitespace-nowrap shrink-0 cursor-pointer select-none sm:text-xl"
           >
-            <span className="h-2 w-2 rounded-full bg-[#C5A059] shadow-[0_0_10px_rgba(197,160,89,0.8)]" aria-hidden="true" />
             Alder Barbershop
           </button>
 

@@ -49,15 +49,10 @@ export function AuthSheet({ open, onClose }: AuthSheetProps) {
             aria-modal="true"
             aria-labelledby="auth-dialog-title"
           >
-            <div className="flex items-start justify-between gap-4 border-b border-white/10 bg-black/45 px-6 py-4 text-[#F4F3EF]">
-              <div>
-                <h2 id="auth-dialog-title" className="font-display text-lg font-semibold">
-                  Sign in with Google
-                </h2>
-                <p className="mt-0.5 text-xs text-[#A4A096]">
-                  Private bookings, ratings & 45-day reminders
-                </p>
-              </div>
+            <div className="flex items-center justify-between gap-4 border-b border-white/10 bg-black/45 px-6 py-4 text-[#F4F3EF]">
+              <h2 id="auth-dialog-title" className="font-display text-lg font-semibold">
+                Sign in with Google
+              </h2>
               <button
                 type="button"
                 onClick={onClose}
@@ -70,7 +65,7 @@ export function AuthSheet({ open, onClose }: AuthSheetProps) {
 
             <div className="p-6">
               <p className="text-sm text-[#A4A096]">
-                Continue with your Google account to confirm slots, rate haircuts, and manage your private booking history. Tokens stay strictly in memory.
+                Sign in with your Google account to confirm appointments, rate haircuts, and manage your bookings.
               </p>
 
               {error && (
